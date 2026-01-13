@@ -1,0 +1,427 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserType {
+  FARMER
+  BUSINESS
+  ADMIN
+}
+
+enum UserStatus {
+  PENDING
+  VERIFIED
+  SUSPENDED
+  BLOCKED
+}
+
+enum ProduceCategory {
+  VEGETABLES
+  FRUITS
+  GRAINS
+  DAIRY
+  POULTRY
+  LIVESTOCK
+  FISHERY
+  SPICES
+  OTHER
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  DISPUTED
+}
+
+enum PaymentStatus {
+  PENDING
+  PARTIAL
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+model User {
+  id       String     @id @default(cuid())
+  email    String     @unique
+  password String
+  name     String
+  phone    String
+  type     UserType
+  status   UserStatus @default(PENDING)
+
+  // Farmer specific fields
+  farmName          String?
+  farmLocation      String?
+  farmSize          Float? // in acres/hectares
+  certification     String? // Organic, FairTrade, etc
+  yearsOfExperience Int?
+  profileImage      String?
+
+  // Business specific fields
+  businessName    String?
+  businessType    String? // Retailer, Restaurant, etc
+  businessAddress String?
+  taxId           String?
+  licenseNumber   String?
+
+  // Common fields
+  address           String?
+  city              String
+  state             String
+  country           String
+  postalCode        String?
+  verificationToken String?
+  resetToken        String?
+  resetExpires      DateTime?
+  emailVerified     Boolean   @default(false)
+
+  // Relationships - explicitly named
+  produce            Produce[]
+  ordersAsFarmer     Order[]        @relation("FarmerOrders")
+  ordersAsBusiness   Order[]        @relation("BusinessOrders")
+  reviewsGiven       Review[]
+  reviewsReceived    Review[]       @relation("UserReviews")
+  chatsAsFarmer      Chat[]         @relation("FarmerChats")
+  chatsAsBusiness    Chat[]         @relation("BusinessChats")
+  messages           Message[]
+  notifications      Notification[]
+  scamReportsFiled   ScamReport[]   @relation("ReporterScamReports")
+  scamReportsAgainst ScamReport[]   @relation("ReportedScamReports")
+  scamInvestigated   ScamReport[]   @relation("ReportedScamReported")
+
+  // Metadata
+  riskScore  Float?    @default(0.0)
+  trustScore Float?    @default(100.0)
+  lastLogin  DateTime?
+  metadata   Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  scamReports ScamReport[] @relation("ReporterScamReported")
+}
+
+model Produce {
+  id            String          @id @default(cuid())
+  name          String
+  description   String?
+  category      ProduceCategory
+  variety       String? // e.g., "Red Delicious" for apples
+  quantity      Float
+  unit          String // kg, liter, piece, etc
+  pricePerUnit  Float
+  availableFrom DateTime
+  availableTo   DateTime?
+  isOrganic     Boolean         @default(false)
+  isFresh       Boolean         @default(true)
+  harvestDate   DateTime?
+  grade         String? // A, B, C
+  images        String[] // Array of image URLs
+
+  // Location
+  farmLocation String
+  city         String
+  state        String
+  country      String
+
+  // Farmer relationship
+  farmerId String
+  farmer   User   @relation(fields: [farmerId], references: [id], onDelete: Cascade)
+
+  // Analysis data
+  qualityScore   Float?    @default(0.0)
+  predictedPrice Float? // Gemini price prediction
+  priceHistory   Json? // JSON array of price history
+  demandScore    Float?    @default(0.0)
+  scamRiskScore  Float?    @default(0.0)
+  scamIndicators String[]
+  lastAnalyzed   DateTime?
+
+  // Relationships
+  orders      OrderItem[]
+  reviews     Review[]
+  scamReports ScamReport[] // Added opposite relation for ScamReport
+
+  // Status
+  isAvailable Boolean @default(true)
+  isFeatured  Boolean @default(false)
+  isVerified  Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([farmerId])
+  @@index([category])
+  @@index([city, state])
+  @@index([scamRiskScore])
+}
+
+model Order {
+  id            String        @id @default(cuid())
+  orderNumber   String        @unique
+  status        OrderStatus   @default(PENDING)
+  paymentStatus PaymentStatus @default(PENDING)
+
+  // Parties
+  farmerId   String
+  farmer     User   @relation("FarmerOrders", fields: [farmerId], references: [id])
+  businessId String
+  business   User   @relation("BusinessOrders", fields: [businessId], references: [id])
+
+  // Order details
+  totalAmount    Float
+  taxAmount      Float  @default(0.0)
+  shippingAmount Float  @default(0.0)
+  discountAmount Float  @default(0.0)
+  finalAmount    Float
+  currency       String @default("USD")
+
+  // Delivery
+  deliveryAddress   String
+  deliveryCity      String
+  deliveryState     String
+  deliveryCountry   String
+  deliveryNotes     String?
+  estimatedDelivery DateTime?
+  actualDelivery    DateTime?
+
+  // Payment
+  paymentMethod String? // Card, Bank Transfer, etc
+  transactionId String?
+  paymentDate   DateTime?
+
+  // Risk assessment
+  riskScore      Float?  @default(0.0)
+  scamDetection  Json? // Gemini analysis results
+  flaggedReason  String?
+  requiresReview Boolean @default(false)
+
+  // Relationships
+  items       OrderItem[]
+  reviews     Review[]
+  chats       Chat[]
+  scamReports ScamReport[] // Added opposite relation for ScamReport
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([farmerId])
+  @@index([businessId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id         String  @id @default(cuid())
+  orderId    String
+  order      Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  produceId  String
+  produce    Produce @relation(fields: [produceId], references: [id])
+  quantity   Float
+  unitPrice  Float
+  totalPrice Float
+  notes      String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([orderId, produceId])
+}
+
+model Review {
+  id      String  @id @default(cuid())
+  rating  Int // 1-5
+  comment String?
+
+  // Relationships
+  orderId        String
+  order          Order    @relation(fields: [orderId], references: [id])
+  reviewerId     String // Business reviewing farmer
+  reviewer       User     @relation(fields: [reviewerId], references: [id])
+  reviewedUserId String // Farmer being reviewed
+  reviewedUser   User     @relation("UserReviews", fields: [reviewedUserId], references: [id])
+  produceId      String?
+  produce        Produce? @relation(fields: [produceId], references: [id])
+
+  // Verification
+  isVerified   Boolean @default(false)
+  helpfulCount Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([orderId, reviewerId])
+}
+
+model Chat {
+  id            String    @id @default(cuid())
+  farmerId      String
+  farmer        User      @relation("FarmerChats", fields: [farmerId], references: [id])
+  businessId    String
+  business      User      @relation("BusinessChats", fields: [businessId], references: [id])
+  orderId       String?
+  order         Order?    @relation(fields: [orderId], references: [id])
+  lastMessage   String?
+  lastMessageAt DateTime?
+
+  // Scam detection
+  scamRiskScore  Float?   @default(0.0)
+  scamIndicators String[]
+  isFlagged      Boolean  @default(false)
+
+  messages Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([farmerId, businessId, orderId])
+  @@index([farmerId, businessId])
+}
+
+model Message {
+  id          String  @id @default(cuid())
+  chatId      String
+  chat        Chat    @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  senderId    String
+  sender      User    @relation(fields: [senderId], references: [id])
+  content     String
+  messageType String  @default("TEXT") // TEXT, IMAGE, FILE
+  mediaUrl    String?
+
+  // Analysis
+  sentimentScore Float?
+  scamRiskScore  Float?
+  isSuspicious   Boolean   @default(false)
+  analyzedAt     DateTime?
+
+  isRead Boolean   @default(false)
+  readAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([chatId])
+  @@index([senderId])
+  @@index([createdAt])
+}
+
+model PricePrediction {
+  id          String          @id @default(cuid())
+  produceName String
+  category    ProduceCategory
+  city        String
+  state       String
+  country     String
+
+  // Prediction data
+  currentPrice     Float
+  predictedPrice   Float
+  confidenceScore  Float
+  predictionDate   DateTime
+  predictedForDate DateTime
+
+  // Factors considered
+  season         String?
+  demandTrend    String? // HIGH, MEDIUM, LOW
+  supplyTrend    String? // HIGH, MEDIUM, LOW
+  weatherImpact  Float?
+  marketTrends   Json?
+  historicalData Json?
+
+  // Gemini analysis
+  analysisResult Json?
+  reasoning      String?
+
+  createdAt DateTime @default(now())
+
+  @@index([produceName, city, state])
+  @@index([category])
+  @@index([predictedForDate])
+}
+
+model ScamReport {
+  id                String   @id @default(cuid())
+  reporterId        String
+  reporter          User     @relation("ReporterScamReports", fields: [reporterId], references: [id])
+  reportedUserId    String
+  reportedUser      User     @relation("ReportedScamReports", fields: [reportedUserId], references: [id])
+  reportedProduceId String?
+  reportedProduce   Produce? @relation(fields: [reportedProduceId], references: [id])
+  reportedOrderId   String?
+  reportedOrder     Order?   @relation(fields: [reportedOrderId], references: [id])
+
+  reason      String
+  description String
+  evidence    String[] // URLs to images/docs
+
+  // Investigation
+  status             String    @default("PENDING") // PENDING, INVESTIGATING, RESOLVED, DISMISSED
+  severity           String    @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  investigatorId     String?
+  investigator       User?     @relation("ReporterScamReported", fields: [investigatorId], references: [id])
+  investigationNotes String?
+  resolution         String?
+  resolvedAt         DateTime?
+
+  // Gemini analysis
+  scamAnalysis Json?
+  riskScore    Float? @default(0.0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  users     User[]   @relation("ReportedScamReported")
+
+  @@index([reporterId])
+  @@index([reportedUserId])
+  @@index([status])
+}
+
+model Notification {
+  id      String    @id @default(cuid())
+  userId  String
+  user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type    String // ORDER, CHAT, ALERT, SYSTEM, SCAM_ALERT
+  title   String
+  message String
+  data    Json? // Additional data
+  isRead  Boolean   @default(false)
+  readAt  DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+model MarketTrend {
+  id           String          @id @default(cuid())
+  produceName  String
+  category     ProduceCategory
+  region       String // City/State/Country
+  currentPrice Float
+  avgPrice     Float
+  minPrice     Float
+  maxPrice     Float
+  priceChange  Float // Percentage
+  demandLevel  String // HIGH, MEDIUM, LOW
+  supplyLevel  String // HIGH, MEDIUM, LOW
+  trend        String // UP, DOWN, STABLE
+  factors      Json? // Weather, season, events
+  prediction   Json? // Short-term prediction
+
+  date      DateTime
+  createdAt DateTime @default(now())
+
+  @@index([produceName, region])
+  @@index([date])
+  @@index([category])
+}
